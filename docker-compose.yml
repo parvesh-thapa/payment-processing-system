@@ -1,0 +1,70 @@
+version: '3.8'
+
+services:
+  # FastAPI Backend Service
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: payment-api
+    command: python -m uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
+    ports:
+      - "8000:8000"
+    environment:
+      # Authorize.Net API Credentials
+      - AUTHNET_API_LOGIN_ID=${AUTHNET_API_LOGIN_ID:-3VvW6r8V}
+      - AUTHNET_TRANSACTION_KEY=${AUTHNET_TRANSACTION_KEY:-54Km4YG63h6k3fKN}
+      - AUTHNET_SANDBOX=${AUTHNET_SANDBOX:-True}
+      # API Settings
+      - API_HOST=0.0.0.0
+      - API_PORT=8000
+    volumes:
+      # Mount code for hot reload (development)
+      - .:/app
+    networks:
+      - payment-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  # Streamlit Frontend Service
+  streamlit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: payment-streamlit
+    command: streamlit run streamlit_app.py --server.port 8501 --server.address 0.0.0.0 --server.headless true
+    ports:
+      - "8501:8501"
+    environment:
+      # Streamlit Settings
+      - STREAMLIT_PORT=8501
+      # FastAPI Backend URL
+      # When accessed from browser: use localhost (exposed port)
+      # When accessed from container: use service name (internal network)
+      # We use service name since Streamlit backend runs in container
+      - API_BASE_URL=http://api:8000
+    volumes:
+      # Mount code for hot reload (development)
+      - .:/app
+    networks:
+      - payment-network
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8501"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+networks:
+  payment-network:
+    driver: bridge
+

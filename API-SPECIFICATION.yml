@@ -1,0 +1,1187 @@
+openapi: 3.0.3
+info:
+  title: Authorize.Net Payment API
+  description: |
+    REST API for payment operations using Authorize.Net Sandbox API.
+    
+    This API provides endpoints for:
+    - Payment transactions (Purchase, Authorize, Capture, Refund, Void)
+    - Subscription management (Create, Read, Update, Cancel, Pause, Resume)
+    
+    ## Features
+    - Idempotency support via `Idempotency-Key` header (optional)
+    - Automatic retry logic with exponential backoff
+    - Comprehensive error handling
+    
+    ## Authentication
+    This API uses Authorize.Net API credentials configured on the server side.
+    No authentication headers are required for API access in the current implementation.
+    
+    ## Base URL
+    - Development: `http://localhost:8000`
+    - Production: (TBD)
+    
+    ## Idempotency
+    All POST endpoints support idempotency by including an `Idempotency-Key` header.
+    Idempotency keys are valid for 24 hours.
+  version: 1.0.0
+  contact:
+    name: API Support
+    email: support@example.com
+  license:
+    name: MIT
+
+servers:
+  - url: http://localhost:8000
+    description: Local development server
+  - url: https://api.example.com
+    description: Production server (TBD)
+
+tags:
+  - name: Health
+    description: Health check endpoints
+  - name: Payments
+    description: Payment transaction operations
+  - name: Subscriptions
+    description: Subscription/recurring billing operations
+
+paths:
+  /:
+    get:
+      tags:
+        - Health
+      summary: Root endpoint
+      description: Returns API information and available endpoints
+      operationId: root
+      responses:
+        '200':
+          description: API information
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: Authorize.Net Payment API
+                  version:
+                    type: string
+                    example: "1.0.0"
+                  endpoints:
+                    type: object
+                    properties:
+                      purchase:
+                        type: string
+                        example: "/purchase"
+                      authorize:
+                        type: string
+                        example: "/authorize"
+                      capture:
+                        type: string
+                        example: "/capture"
+                      refund:
+                        type: string
+                        example: "/refund"
+                      void:
+                        type: string
+                        example: "/void"
+                      subscriptions:
+                        type: string
+                        example: "/subscriptions"
+                      health:
+                        type: string
+                        example: "/health"
+
+  /health:
+    get:
+      tags:
+        - Health
+      summary: Health check
+      description: Returns the health status of the API with correlation ID
+      operationId: healthCheck
+      responses:
+        '200':
+          description: Service is healthy
+          headers:
+            X-Correlation-ID:
+              description: Correlation ID for request tracing
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: healthy
+                  service:
+                    type: string
+                    example: payment-api
+                  correlation_id:
+                    type: string
+                    example: api-20240115103045-abc123def456
+
+  /metrics:
+    get:
+      tags:
+        - Health
+      summary: Metrics endpoint
+      description: |
+        Returns application metrics for observability.
+        
+        Provides:
+        - Service health status
+        - Idempotency store statistics (active keys, expired keys, TTL)
+        - Request correlation ID
+        - Timestamp
+      operationId: getMetrics
+      responses:
+        '200':
+          description: Metrics retrieved successfully
+          headers:
+            X-Correlation-ID:
+              description: Correlation ID for request tracing
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  service:
+                    type: string
+                    example: payment-api
+                  version:
+                    type: string
+                    example: "1.0.0"
+                  status:
+                    type: string
+                    example: healthy
+                  correlation_id:
+                    type: string
+                    example: api-20240115103045-abc123def456
+                  timestamp:
+                    type: string
+                    format: date-time
+                    example: "2024-01-15T10:30:45.123Z"
+                  metrics:
+                    type: object
+                    properties:
+                      idempotency:
+                        type: object
+                        properties:
+                          total_keys:
+                            type: integer
+                            description: Total number of idempotency keys stored
+                            example: 10
+                          active_keys:
+                            type: integer
+                            description: Number of active (non-expired) keys
+                            example: 8
+                          expired_keys:
+                            type: integer
+                            description: Number of expired keys
+                            example: 2
+                          ttl_hours:
+                            type: integer
+                            description: Time-to-live for keys in hours
+                            example: 24
+              example:
+                service: payment-api
+                version: "1.0.0"
+                status: healthy
+                correlation_id: api-20240115103045-abc123def456
+                timestamp: "2024-01-15T10:30:45.123Z"
+                metrics:
+                  idempotency:
+                    total_keys: 10
+                    active_keys: 8
+                    expired_keys: 2
+                    ttl_hours: 24
+
+  /purchase:
+    post:
+      tags:
+        - Payments
+      summary: Process a purchase transaction
+      description: |
+        Process a purchase transaction (authorize and capture in one step).
+        
+        This endpoint performs both authorization and capture in a single transaction.
+        
+        **Idempotency**: Supports idempotency via `Idempotency-Key` header (optional).
+      operationId: purchase
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: Optional idempotency key for safe retries (UUID recommended)
+          required: false
+          schema:
+            type: string
+            maxLength: 255
+            example: "550e8400-e29b-41d4-a716-446655440000"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PurchaseRequest'
+            examples:
+              example1:
+                summary: Basic purchase
+                value:
+                  amount: 100.00
+                  card_number: "4111111111111111"
+                  exp_date: "2025-12"
+                  card_code: "123"
+              example2:
+                summary: Purchase without CVV
+                value:
+                  amount: 50.50
+                  card_number: "5424000000000015"
+                  exp_date: "1225"
+      responses:
+        '200':
+          description: Purchase successful
+          headers:
+            X-Correlation-ID:
+              description: Correlation ID for request tracing
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionSuccessResponse'
+              example:
+                status: success
+                data:
+                  success: true
+                  transaction_id: "80049759100"
+                  reference_id: "550e8400-e29b-41d4-a716-446655440000"
+                  authnet_transaction_id: "80049759100"
+                  response_code: "1"
+                  message: "This transaction has been approved."
+                  amount: 100.00
+        '400':
+          description: Bad request (validation error or transaction declined)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Idempotency key conflict (same key, different request data)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdempotencyConflictResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /authorize:
+    post:
+      tags:
+        - Payments
+      summary: Authorize a transaction
+      description: |
+        Authorize a transaction (authorize only, no capture).
+        
+        This endpoint only authorizes the transaction. You must use `/capture` to complete the payment.
+        
+        **Important**: Use the `authnet_transaction_id` from the response for capture operations.
+        
+        **Idempotency**: Supports idempotency via `Idempotency-Key` header (optional).
+      operationId: authorize
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: Optional idempotency key for safe retries
+          required: false
+          schema:
+            type: string
+            maxLength: 255
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthorizeRequest'
+            example:
+              amount: 100.00
+              card_number: "4111111111111111"
+              exp_date: "2025-12"
+              card_code: "123"
+      responses:
+        '200':
+          description: Authorization successful
+          headers:
+            X-Correlation-ID:
+              description: Correlation ID for request tracing
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionSuccessResponse'
+              example:
+                status: success
+                data:
+                  success: true
+                  transaction_id: "80049759100"
+                  reference_id: "550e8400-e29b-41d4-a716-446655440000"
+                  authnet_transaction_id: "80049759100"
+                  response_code: "1"
+                  message: "This transaction has been approved."
+                  amount: 100.00
+        '400':
+          description: Bad request or authorization declined
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /capture:
+    post:
+      tags:
+        - Payments
+      summary: Capture a previously authorized transaction
+      description: |
+        Capture funds from a previously authorized transaction.
+        
+        **Important**: Use the `authnet_transaction_id` from the `/authorize` response.
+        Do NOT use the UUID `reference_id` - it will not work.
+        
+        **Idempotency**: Supports idempotency via `Idempotency-Key` header (optional).
+      operationId: capture
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: Optional idempotency key for safe retries
+          required: false
+          schema:
+            type: string
+            maxLength: 255
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CaptureRequest'
+            example:
+              transaction_id: "80049759100"
+              amount: 100.00
+      responses:
+        '200':
+          description: Capture successful
+          headers:
+            X-Correlation-ID:
+              description: Correlation ID for request tracing
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionSuccessResponse'
+        '400':
+          description: Bad request or capture failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /refund:
+    post:
+      tags:
+        - Payments
+      summary: Refund a transaction
+      description: |
+        Process a refund for a previously captured transaction.
+        
+        **Idempotency**: Supports idempotency via `Idempotency-Key` header (optional).
+      operationId: refund
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: Optional idempotency key for safe retries
+          required: false
+          schema:
+            type: string
+            maxLength: 255
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundRequest'
+            example:
+              transaction_id: "80049759100"
+              amount: 50.00
+              card_number: "4111111111111111"
+              exp_date: "2025-12"
+      responses:
+        '200':
+          description: Refund successful
+          headers:
+            X-Correlation-ID:
+              description: Correlation ID for request tracing
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionSuccessResponse'
+        '400':
+          description: Bad request or refund failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /void:
+    post:
+      tags:
+        - Payments
+      summary: Void/cancel a transaction
+      description: |
+        Void/cancel a transaction. Must be done on the same day, before settlement.
+        
+        **Idempotency**: Supports idempotency via `Idempotency-Key` header (optional).
+      operationId: void
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: Optional idempotency key for safe retries
+          required: false
+          schema:
+            type: string
+            maxLength: 255
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoidRequest'
+            example:
+              transaction_id: "80049759100"
+      responses:
+        '200':
+          description: Void successful
+          headers:
+            X-Correlation-ID:
+              description: Correlation ID for request tracing
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionSuccessResponse'
+        '400':
+          description: Bad request or void failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /subscriptions:
+    post:
+      tags:
+        - Subscriptions
+      summary: Create a subscription
+      description: |
+        Create a new subscription/recurring billing plan using Authorize.Net ARB API.
+        
+        Supported billing intervals: `daily`, `weekly`, `monthly`, `yearly`
+        
+        **Idempotency**: Supports idempotency via `Idempotency-Key` header (optional).
+      operationId: createSubscription
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: Optional idempotency key for safe retries
+          required: false
+          schema:
+            type: string
+            maxLength: 255
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSubscriptionRequest'
+            example:
+              plan_name: "Monthly Premium Plan"
+              amount: 29.99
+              interval: "monthly"
+              card_number: "4111111111111111"
+              exp_date: "2025-12"
+              card_code: "123"
+              start_date: "2024-02-01T00:00:00Z"
+              trial_days: 7
+              customer_email: "customer@example.com"
+              customer_first_name: "John"
+              customer_last_name: "Doe"
+      responses:
+        '200':
+          description: Subscription created successfully
+          headers:
+            X-Correlation-ID:
+              description: Correlation ID for request tracing
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionSuccessResponse'
+              example:
+                status: success
+                data:
+                  success: true
+                  subscription_id: "12345678"
+                  status: "active"
+                  plan_name: "Monthly Premium Plan"
+                  amount: 29.99
+                  interval: "monthly"
+                  next_billing_date: "2024-03-01T00:00:00"
+                  start_date: "2024-02-01T00:00:00"
+        '400':
+          description: Bad request or subscription creation failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /subscriptions/{subscription_id}:
+    get:
+      tags:
+        - Subscriptions
+      summary: Get subscription details
+      description: Retrieve subscription details by subscription ID from Authorize.Net ARB API
+      operationId: getSubscription
+      parameters:
+        - name: subscription_id
+          in: path
+          required: true
+          description: Subscription ID from Authorize.Net
+          schema:
+            type: string
+            example: "12345678"
+      responses:
+        '200':
+          description: Subscription details retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionSuccessResponse'
+        '404':
+          description: Subscription not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    put:
+      tags:
+        - Subscriptions
+      summary: Update subscription
+      description: Update subscription details (amount, interval, next billing date)
+      operationId: updateSubscription
+      parameters:
+        - name: subscription_id
+          in: path
+          required: true
+          description: Subscription ID from Authorize.Net
+          schema:
+            type: string
+            example: "12345678"
+        - name: Idempotency-Key
+          in: header
+          description: Optional idempotency key for safe retries
+          required: false
+          schema:
+            type: string
+            maxLength: 255
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSubscriptionRequest'
+            example:
+              amount: 39.99
+              interval: "monthly"
+              next_billing_date: "2024-03-15T00:00:00Z"
+      responses:
+        '200':
+          description: Subscription updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionSuccessResponse'
+        '400':
+          description: Bad request or update failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Subscription not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /subscriptions/{subscription_id}/cancel:
+    post:
+      tags:
+        - Subscriptions
+      summary: Cancel a subscription
+      description: Cancel a subscription using Authorize.Net ARB API
+      operationId: cancelSubscription
+      parameters:
+        - name: subscription_id
+          in: path
+          required: true
+          description: Subscription ID from Authorize.Net
+          schema:
+            type: string
+            example: "12345678"
+        - name: Idempotency-Key
+          in: header
+          description: Optional idempotency key for safe retries
+          required: false
+          schema:
+            type: string
+            maxLength: 255
+      responses:
+        '200':
+          description: Subscription cancelled successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionSuccessResponse'
+        '400':
+          description: Bad request or cancellation failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Subscription not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /subscriptions/{subscription_id}/pause:
+    post:
+      tags:
+        - Subscriptions
+      summary: Pause a subscription
+      description: Pause a subscription (sets status to suspended)
+      operationId: pauseSubscription
+      parameters:
+        - name: subscription_id
+          in: path
+          required: true
+          description: Subscription ID from Authorize.Net
+          schema:
+            type: string
+            example: "12345678"
+      responses:
+        '200':
+          description: Subscription paused successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionSuccessResponse'
+        '400':
+          description: Bad request or pause failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Subscription not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /subscriptions/{subscription_id}/resume:
+    post:
+      tags:
+        - Subscriptions
+      summary: Resume a subscription
+      description: Resume a paused subscription (sets status to active)
+      operationId: resumeSubscription
+      parameters:
+        - name: subscription_id
+          in: path
+          required: true
+          description: Subscription ID from Authorize.Net
+          schema:
+            type: string
+            example: "12345678"
+      responses:
+        '200':
+          description: Subscription resumed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionSuccessResponse'
+        '400':
+          description: Bad request or resume failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Subscription not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  schemas:
+    PurchaseRequest:
+      type: object
+      required:
+        - amount
+        - card_number
+        - exp_date
+      properties:
+        amount:
+          type: number
+          format: float
+          minimum: 0.01
+          description: Transaction amount (must be greater than 0)
+          example: 100.00
+        card_number:
+          type: string
+          minLength: 13
+          maxLength: 19
+          description: Credit card number
+          example: "4111111111111111"
+        exp_date:
+          type: string
+          description: Expiration date (MMYY or YYYY-MM format)
+          example: "2025-12"
+        card_code:
+          type: string
+          description: CVV code (optional)
+          example: "123"
+
+    AuthorizeRequest:
+      type: object
+      required:
+        - amount
+        - card_number
+        - exp_date
+      properties:
+        amount:
+          type: number
+          format: float
+          minimum: 0.01
+          description: Authorization amount (must be greater than 0)
+          example: 100.00
+        card_number:
+          type: string
+          minLength: 13
+          maxLength: 19
+          description: Credit card number
+          example: "4111111111111111"
+        exp_date:
+          type: string
+          description: Expiration date (MMYY or YYYY-MM format)
+          example: "2025-12"
+        card_code:
+          type: string
+          description: CVV code (optional)
+          example: "123"
+
+    CaptureRequest:
+      type: object
+      required:
+        - transaction_id
+      properties:
+        transaction_id:
+          type: string
+          description: Transaction ID from authorization (use authnet_transaction_id from authorize response)
+          example: "80049759100"
+        amount:
+          type: number
+          format: float
+          minimum: 0.01
+          description: Amount to capture (optional, defaults to full authorized amount)
+          example: 100.00
+
+    RefundRequest:
+      type: object
+      required:
+        - transaction_id
+        - amount
+        - card_number
+      properties:
+        transaction_id:
+          type: string
+          description: Original transaction ID
+          example: "80049759100"
+        amount:
+          type: number
+          format: float
+          minimum: 0.01
+          description: Refund amount (must be greater than 0)
+          example: 50.00
+        card_number:
+          type: string
+          description: Credit card number (last 4 digits may be sufficient)
+          example: "4111111111111111"
+        exp_date:
+          type: string
+          description: Expiration date (optional)
+          example: "2025-12"
+
+    VoidRequest:
+      type: object
+      required:
+        - transaction_id
+      properties:
+        transaction_id:
+          type: string
+          description: Transaction ID to void
+          example: "80049759100"
+
+    CreateSubscriptionRequest:
+      type: object
+      required:
+        - plan_name
+        - amount
+        - interval
+        - card_number
+        - exp_date
+      properties:
+        plan_name:
+          type: string
+          description: Name of the subscription plan
+          example: "Monthly Premium Plan"
+        amount:
+          type: number
+          format: float
+          minimum: 0.01
+          description: Subscription amount per billing period
+          example: 29.99
+        interval:
+          type: string
+          enum:
+            - daily
+            - weekly
+            - monthly
+            - yearly
+          description: Billing interval
+          example: "monthly"
+        card_number:
+          type: string
+          minLength: 13
+          maxLength: 19
+          description: Credit card number
+          example: "4111111111111111"
+        exp_date:
+          type: string
+          description: Expiration date (MMYY or YYYY-MM format)
+          example: "2025-12"
+        card_code:
+          type: string
+          description: CVV code (optional)
+          example: "123"
+        start_date:
+          type: string
+          format: date-time
+          description: Start date in ISO format (default: today)
+          example: "2024-02-01T00:00:00Z"
+        trial_days:
+          type: integer
+          minimum: 0
+          description: Number of trial days (optional)
+          example: 7
+        customer_email:
+          type: string
+          format: email
+          description: Customer email (optional)
+          example: "customer@example.com"
+        customer_first_name:
+          type: string
+          description: Customer first name (optional)
+          example: "John"
+        customer_last_name:
+          type: string
+          description: Customer last name (optional)
+          example: "Doe"
+
+    UpdateSubscriptionRequest:
+      type: object
+      properties:
+        amount:
+          type: number
+          format: float
+          minimum: 0.01
+          description: New subscription amount (optional)
+          example: 39.99
+        interval:
+          type: string
+          enum:
+            - daily
+            - weekly
+            - monthly
+            - yearly
+          description: New billing interval (optional)
+          example: "monthly"
+        next_billing_date:
+          type: string
+          format: date-time
+          description: New next billing date in ISO format (optional)
+          example: "2024-03-15T00:00:00Z"
+
+    TransactionSuccessResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: "success"
+        idempotent:
+          type: boolean
+          description: Indicates if response was served from idempotency cache
+          example: false
+        cached_at:
+          type: string
+          format: date-time
+          description: Timestamp when response was cached (only if idempotent)
+        data:
+          type: object
+          properties:
+            success:
+              type: boolean
+              example: true
+            transaction_id:
+              type: string
+              description: Primary transaction ID
+              example: "80049759100"
+            reference_id:
+              type: string
+              format: uuid
+              description: Internal reference ID (UUID)
+              example: "550e8400-e29b-41d4-a716-446655440000"
+            authnet_transaction_id:
+              type: string
+              description: Authorize.Net transaction ID (use this for capture/void/refund)
+              example: "80049759100"
+            response_code:
+              type: string
+              description: Response code (1=Approved, 2=Declined, 3=Error, 4=Held for Review)
+              example: "1"
+            message:
+              type: string
+              description: Response message
+              example: "This transaction has been approved."
+            amount:
+              type: number
+              format: float
+              example: 100.00
+            retry_info:
+              type: object
+              description: Retry information (if retries occurred)
+              nullable: true
+              properties:
+                retry_count:
+                  type: integer
+                retries_attempted:
+                  type: boolean
+                total_delay:
+                  type: number
+                  format: float
+
+    SubscriptionSuccessResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: "success"
+        idempotent:
+          type: boolean
+          description: Indicates if response was served from idempotency cache
+          example: false
+        cached_at:
+          type: string
+          format: date-time
+          description: Timestamp when response was cached (only if idempotent)
+        data:
+          type: object
+          properties:
+            success:
+              type: boolean
+              example: true
+            subscription_id:
+              type: string
+              description: Subscription ID from Authorize.Net
+              example: "12345678"
+            status:
+              type: string
+              description: Subscription status
+              example: "active"
+            plan_name:
+              type: string
+              example: "Monthly Premium Plan"
+            amount:
+              type: number
+              format: float
+              example: 29.99
+            interval:
+              type: string
+              example: "monthly"
+            next_billing_date:
+              type: string
+              format: date-time
+              example: "2024-03-01T00:00:00"
+            start_date:
+              type: string
+              format: date-time
+              example: "2024-02-01T00:00:00"
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          description: Error message
+          example: "Transaction failed"
+        error_type:
+          type: string
+          description: Type of error
+          example: "ValidationError"
+        success:
+          type: boolean
+          example: false
+        transaction_id:
+          type: string
+          nullable: true
+          description: Transaction ID if available
+        reference_id:
+          type: string
+          nullable: true
+          description: Reference ID if available
+        message:
+          type: string
+          description: Additional error details
+          nullable: true
+
+    SubscriptionErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          description: Error message
+          example: "Subscription creation failed"
+        error_code:
+          type: string
+          description: Authorize.Net error code
+          nullable: true
+          example: "E00013"
+        success:
+          type: boolean
+          example: false
+        subscription_id:
+          type: string
+          nullable: true
+          description: Subscription ID if available
+
+    IdempotencyConflictResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          example: "Idempotency key conflict"
+        message:
+          type: string
+          example: "Idempotency key 'abc123' was already used with different request data"
+        idempotency_key:
+          type: string
+          example: "abc123"
+
+  headers:
+    Idempotency-Key:
+      description: Optional idempotency key header for safe request retries
+      schema:
+        type: string
+        maxLength: 255
+      example: "550e8400-e29b-41d4-a716-446655440000"
+
