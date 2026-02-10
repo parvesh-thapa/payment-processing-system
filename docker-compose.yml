@@ -1,6 +1,40 @@
 version: '3.8'
 
 services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: payment-postgres
+    environment:
+      POSTGRES_DB: payment_db
+      POSTGRES_USER: payment_user
+      POSTGRES_PASSWORD: payment_pass
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - payment-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payment_user -d payment_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis for event queue
+  redis:
+    image: redis:7-alpine
+    container_name: payment-redis
+    ports:
+      - "6379:6379"
+    networks:
+      - payment-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   # FastAPI Backend Service
   api:
     build:
@@ -11,18 +45,22 @@ services:
     ports:
       - "8000:8000"
     environment:
-      # Authorize.Net API Credentials
       - AUTHNET_API_LOGIN_ID=${AUTHNET_API_LOGIN_ID:-3VvW6r8V}
       - AUTHNET_TRANSACTION_KEY=${AUTHNET_TRANSACTION_KEY:-54Km4YG63h6k3fKN}
       - AUTHNET_SANDBOX=${AUTHNET_SANDBOX:-True}
-      # API Settings
       - API_HOST=0.0.0.0
       - API_PORT=8000
+      - DATABASE_URL=postgresql://payment_user:payment_pass@postgres:5432/payment_db
+      - REDIS_URL=redis://redis:6379/0
     volumes:
-      # Mount code for hot reload (development)
       - .:/app
     networks:
       - payment-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
@@ -31,7 +69,47 @@ services:
       start_period: 10s
     restart: unless-stopped
 
-  # Streamlit Frontend Service
+  # Event Processor Worker
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: payment-worker
+    command: python event_processor.py
+    environment:
+      - DATABASE_URL=postgresql://payment_user:payment_pass@postgres:5432/payment_db
+      - REDIS_URL=redis://redis:6379/0
+    volumes:
+      - .:/app
+    networks:
+      - payment-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Reconciliation Cron Job
+  reconciliation:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: payment-reconciliation
+    command: sh -c "while true; do python reconciliation.py; sleep 3600; done"
+    environment:
+      - DATABASE_URL=postgresql://payment_user:payment_pass@postgres:5432/payment_db
+      - AUTHNET_API_LOGIN_ID=${AUTHNET_API_LOGIN_ID:-3VvW6r8V}
+      - AUTHNET_TRANSACTION_KEY=${AUTHNET_TRANSACTION_KEY:-54Km4YG63h6k3fKN}
+    volumes:
+      - .:/app
+    networks:
+      - payment-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
   streamlit:
     build:
       context: .
@@ -41,15 +119,9 @@ services:
     ports:
       - "8501:8501"
     environment:
-      # Streamlit Settings
       - STREAMLIT_PORT=8501
-      # FastAPI Backend URL
-      # When accessed from browser: use localhost (exposed port)
-      # When accessed from container: use service name (internal network)
-      # We use service name since Streamlit backend runs in container
       - API_BASE_URL=http://api:8000
     volumes:
-      # Mount code for hot reload (development)
       - .:/app
     networks:
       - payment-network
@@ -64,7 +136,9 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+volumes:
+  postgres_data:
+
 networks:
   payment-network:
     driver: bridge
-

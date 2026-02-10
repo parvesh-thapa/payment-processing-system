@@ -15,6 +15,9 @@ from subscription_service import SubscriptionService
 from config import Config
 from idempotency import get_idempotency_store
 from api.middleware import correlation_id_middleware, get_correlation_id
+from database import init_db, get_db, Transaction, TransactionStatus
+from webhooks import router as webhook_router
+from transactions import router as transaction_router
 
 # Configure logger
 logging.basicConfig(
@@ -28,6 +31,15 @@ app = FastAPI(
     description="REST API for payment operations using Authorize.Net",
     version="1.0.0"
 )
+
+# Initialize database
+init_db()
+
+# Include webhook router
+app.include_router(webhook_router)
+
+# Include transaction router
+app.include_router(transaction_router)
 
 # Add correlation ID middleware (before CORS)
 app.middleware("http")(correlation_id_middleware)
@@ -224,12 +236,35 @@ async def purchase(request: PurchaseRequest, http_request: Request):
             raise  # Re-raise conflict errors
     
     try:
+        # Persist transaction
+        with get_db() as db:
+            transaction = Transaction(
+                reference_id=get_correlation_id(),
+                status=TransactionStatus.PROCESSING.value,
+                transaction_type="purchase",
+                amount=request.amount,
+                card_last_four=request.card_number[-4:]
+            )
+            db.add(transaction)
+            db.commit()
+        
         result = payment_service.purchase(
             amount=request.amount,
             card_number=request.card_number,
             exp_date=request.exp_date,
             card_code=request.card_code
         )
+        
+        # Update transaction status
+        with get_db() as db:
+            transaction = db.query(Transaction).filter_by(reference_id=get_correlation_id()).first()
+            if transaction:
+                transaction.authnet_transaction_id = result.get("authnet_transaction_id")
+                transaction.status = TransactionStatus.CAPTURED.value if result.get("success") else TransactionStatus.FAILED.value
+                transaction.response_code = result.get("response_code")
+                transaction.auth_code = result.get("auth_code")
+                transaction.error_message = result.get("error")
+                db.commit()
         
         # Save idempotency response if key provided
         if idempotency_key:

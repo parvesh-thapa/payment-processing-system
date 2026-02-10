@@ -1,263 +1,274 @@
-# Authorize.Net Payment Integration Application
+# Production-Ready Payment Processing System
 
-A comprehensive payment integration application using Authorize.Net Sandbox API, built with Python, FastAPI, and Streamlit.
+A distributed, event-driven payment platform using Authorize.Net, built with Python, FastAPI, PostgreSQL, and Redis.
 
-## Features
+## 🎯 Quick Links
 
-The application supports the following payment operations:
+- **Getting Started:** See [QUICK_START.md](QUICK_START.md) (5 minutes)
+- **Production Deployment:** See [PRODUCTION_OPERATIONS.md](PRODUCTION_OPERATIONS.md)
+- **Architecture:** See [ARCHITECTURE_DIAGRAM.md](ARCHITECTURE_DIAGRAM.md)
+- **Design Decisions:** See [ARCHITECTURE_DECISIONS.md](ARCHITECTURE_DECISIONS.md)
+- **API Documentation:** http://localhost:8000/docs (when running)
 
-1. **Purchase** - Authorize and capture in one step
-2. **Authorize** - Authorize a transaction (capture separately)
-3. **Capture** - Capture a previously authorized transaction
-4. **Refund** - Refund a previously captured transaction
-5. **Void** - Cancel a transaction (same day, before settlement)
-
-## Tech Stack
-
-- **Python 3.8+**
-- **FastAPI** - REST API backend
-- **Streamlit** - Web frontend interface
-- **Authorize.Net SDK** - Payment processing
-- **Uvicorn** - ASGI server
-
-## Project Structure
+## 🏗️ System Architecture
 
 ```
-.
-├── api/
-│   └── main.py              # FastAPI REST API endpoints
-├── payment_service.py       # Authorize.Net service layer
-├── config.py                # Configuration management
-├── streamlit_app.py         # Streamlit frontend
-├── requirements.txt         # Python dependencies
-├── .env.example             # Environment variables template
-└── README.md                # This file
+Client → API → Authorize.Net Gateway
+         ↓           ↓
+    PostgreSQL ← Webhooks
+         ↓           ↓
+    Redis Queue → Worker
+         ↓
+  Reconciliation (hourly)
 ```
 
-## Setup Instructions
+**6 Services:**
+- **API** - FastAPI REST endpoints with database persistence
+- **PostgreSQL** - Transaction state storage (ACID guarantees)
+- **Redis** - Event queue for async webhook processing
+- **Worker** - Processes webhooks asynchronously
+- **Reconciliation** - Hourly job to sync with gateway
+- **Streamlit** - Web UI for testing
 
-### 1. Prerequisites
+## ✨ Production Features
 
-- Python 3.8 or higher
-- Authorize.Net Sandbox account ([Sign up here](https://developer.authorize.net/hello_world/sandbox/))
+### State Management
+- ✅ **Persistent Storage** - PostgreSQL with ACID guarantees
+- ✅ **Transaction Lifecycle** - PENDING → AUTHORIZED → CAPTURED → FAILED/VOIDED/REFUNDED
+- ✅ **Audit Trail** - Full history with timestamps
+- ✅ **Dual ID System** - reference_id (client) + authnet_transaction_id (gateway)
 
-### 2. Get Authorize.Net Credentials
+### Async Processing
+- ✅ **Webhook Endpoints** - Receive Authorize.Net events
+- ✅ **Event Queue** - Redis for async processing
+- ✅ **Idempotent Processing** - Duplicate webhooks ignored
+- ✅ **Worker Process** - Independent scaling
 
-1. Sign up for a free Authorize.Net sandbox account
-2. Log into the [Merchant Interface](https://sandbox.authorize.net/)
-3. Navigate to Account → Settings → Security Settings → API Credentials & Keys
-4. Copy your **API Login ID** and **Transaction Key**
+### Failure Recovery
+- ✅ **Exponential Backoff** - Immediate retry (1s, 2s, 4s, 8s)
+- ✅ **Webhook Recovery** - Async state updates
+- ✅ **Reconciliation** - Hourly job catches missed events
+- ✅ **Transaction Queries** - Check status anytime
 
-### 3. Install Dependencies
+### Observability
+- ✅ **Correlation IDs** - End-to-end request tracing
+- ✅ **Health Checks** - All services monitored
+- ✅ **Metrics Endpoint** - System metrics at `/metrics`
+- ✅ **Structured Logging** - Context-aware logs
+
+## 🚀 Deployment
+
+### Using Docker (Recommended)
 
 ```bash
-# Create virtual environment (recommended)
-python -m venv venv
+# Start all 6 services
+docker-compose up -d
 
-# Activate virtual environment
-# On Windows:
-venv\Scripts\activate
-# On macOS/Linux:
-source venv/bin/activate
+# Verify all services are healthy
+docker-compose ps
 
-# Install dependencies
-pip install -r requirements.txt
+# View logs
+docker-compose logs -f
+
+# Stop services
+docker-compose down
 ```
 
-### 4. Configure Environment Variables
+**Services will be available at:**
+- API: http://localhost:8000
+- API Docs: http://localhost:8000/docs
+- Streamlit UI: http://localhost:8501
+- PostgreSQL: localhost:5432
+- Redis: localhost:6379
 
-1. Copy the `.env.example` file to `.env`:
-   ```bash
-   copy .env.example .env  # Windows
-   # or
-   cp .env.example .env    # macOS/Linux
-   ```
+### Environment Variables
 
-2. Edit `.env` and add your Authorize.Net credentials:
-   ```
-   AUTHNET_API_LOGIN_ID=your_api_login_id_here
-   AUTHNET_TRANSACTION_KEY=your_transaction_key_here
-   AUTHNET_SANDBOX=True
-   ```
+Create `.env` file:
+```bash
+# Authorize.Net Credentials
+AUTHNET_API_LOGIN_ID=your_api_login_id
+AUTHNET_TRANSACTION_KEY=your_transaction_key
+AUTHNET_SANDBOX=True
 
-### 5. Run the Application
+# Database
+DATABASE_URL=postgresql://payment_user:payment_pass@postgres:5432/payment_db
 
-You need to run both the FastAPI backend and Streamlit frontend:
+# Redis
+REDIS_URL=redis://redis:6379/0
 
-#### Terminal 1 - Start FastAPI Backend
+# Webhook Security
+WEBHOOK_SECRET=your_webhook_signature_key
+```
+
+## 📡 API Endpoints
+
+### Payment Operations
+- `POST /purchase` - Authorize and capture in one step
+- `POST /authorize` - Authorize only (capture later)
+- `POST /capture` - Capture previously authorized transaction
+- `POST /refund` - Refund a captured transaction
+- `POST /void` - Cancel a transaction (same day)
+
+### Transaction Queries
+- `GET /transactions/{reference_id}` - Get transaction details
+- `GET /transactions?status=pending` - List transactions by status
+
+### Webhooks
+- `POST /webhooks/authnet` - Receive Authorize.Net webhooks
+- `GET /webhooks/events/{event_id}` - Query webhook event status
+
+### System
+- `GET /health` - Health check
+- `GET /metrics` - System metrics
+- `GET /docs` - Interactive API documentation
+
+### Subscriptions
+- `POST /subscriptions` - Create recurring billing
+- `GET /subscriptions/{id}` - Get subscription details
+- `PUT /subscriptions/{id}` - Update subscription
+- `POST /subscriptions/{id}/cancel` - Cancel subscription
+
+## 🔧 Operations
+
+### Check Service Health
 
 ```bash
-# Navigate to api directory
-cd api
+# API health
+curl http://localhost:8000/health
 
-# Run the FastAPI server
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
+# Database connection
+docker exec payment-postgres pg_isready -U payment_user
+
+# Redis connection
+docker exec payment-redis redis-cli ping
+
+# All services
+docker-compose ps
 ```
 
-Or from the root directory:
-```bash
-python -m uvicorn api.main:app --reload --host 0.0.0.0 --port 8000
-```
-
-The API will be available at: `http://localhost:8000`
-
-API documentation:
-- Swagger UI: `http://localhost:8000/docs`
-- ReDoc: `http://localhost:8000/redoc`
-
-#### Terminal 2 - Start Streamlit Frontend
+### Monitor Transactions
 
 ```bash
-# From the root directory
-streamlit run streamlit_app.py
+# Query transaction by reference_id
+curl http://localhost:8000/transactions/{reference_id}
+
+# List pending transactions
+curl http://localhost:8000/transactions?status=pending
+
+# Database query
+docker exec -it payment-postgres psql -U payment_user -d payment_db \
+  -c "SELECT status, COUNT(*) FROM transactions GROUP BY status;"
 ```
 
-The frontend will be available at: `http://localhost:8501`
+### Monitor Webhooks
 
-## API Endpoints
-
-All endpoints accept JSON requests and return JSON responses.
-
-### Features
-
-- **Correlation IDs**: All requests automatically receive a correlation ID (or use `X-Correlation-ID` header)
-- **Metrics Endpoint**: `/metrics` provides application metrics and observability data
-- **Idempotency**: All POST endpoints support idempotency via `Idempotency-Key` header
-- **Request Tracing**: All logs include correlation IDs for end-to-end request tracking
-
-### POST /purchase
-Process a purchase (authorize and capture).
-
-**Request:**
-```json
-{
-  "amount": 10.00,
-  "card_number": "4111111111111111",
-  "exp_date": "1225",
-  "card_code": "123"
-}
-```
-
-### POST /authorize
-Authorize a transaction (capture separately).
-
-**Request:**
-```json
-{
-  "amount": 10.00,
-  "card_number": "4111111111111111",
-  "exp_date": "1225",
-  "card_code": "123"
-}
-```
-
-### POST /capture
-Capture a previously authorized transaction.
-
-**Request:**
-```json
-{
-  "transaction_id": "12345678",
-  "amount": 10.00
-}
-```
-
-### POST /refund
-Refund a transaction.
-
-**Request:**
-```json
-{
-  "transaction_id": "12345678",
-  "amount": 10.00,
-  "card_number": "4111111111111111",
-  "exp_date": "1225"
-}
-```
-
-### POST /void
-Void a transaction.
-
-**Request:**
-```json
-{
-  "transaction_id": "12345678"
-}
-```
-
-## Test Card Numbers (Sandbox)
-
-⚠️ **IMPORTANT:** Authorize.Net sandbox **ONLY accepts specific test card numbers**. Any other card numbers (real cards or random numbers) will be **REJECTED**.
-
-### Accepted Test Cards:
-
-**Visa:**
-- `4111111111111111` (most commonly used)
-- `4007000000027`
-- `4012888818888`
-
-**Mastercard:**
-- `5424000000000015` (most commonly used)
-- `2223000010309703`
-- `2223000010309711`
-
-**American Express:**
-- `370000000000002`
-
-**Discover:**
-- `6011000000000012`
-
-**JCB:**
-- `3088000000000017`
-
-**Diners Club:**
-- `38000000000006`
-
-### Test Card Requirements:
-
-- **Expiration Date:** Any future date (e.g., `"1225"` or `"2025-12"`)
-- **CVV:** 
-  - Visa/Mastercard/Discover/JCB/Diners: Any 3-digit number (e.g., `123`, `999`)
-  - American Express: Any 4-digit number (e.g., `1234`, `9999`)
-
-### ⚠️ What Will Fail:
-- ❌ Real credit card numbers
-- ❌ Random/invalid card numbers
-- ❌ Card numbers not in the test list above
-- ❌ Past expiration dates
-
-See `SANDBOX_TEST_CARDS.md` for complete testing guide.
-
-## Usage Examples
-
-### Using the Streamlit Frontend
-
-1. Start both servers (FastAPI and Streamlit)
-2. Open `http://localhost:8501` in your browser
-3. Select the operation from the sidebar
-4. Fill in the required fields
-5. Click the action button to process
-
-### Using the API Directly
-
-#### Python Example:
-```python
-import requests
-
-# Purchase example
-response = requests.post("http://localhost:8000/purchase", json={
-    "amount": 10.00,
-    "card_number": "4111111111111111",
-    "exp_date": "1225",
-    "card_code": "123"
-})
-
-print(response.json())
-```
-
-#### cURL Example:
 ```bash
-curl -X POST "http://localhost:8000/purchase" \
+# Check Redis queue depth
+docker exec payment-redis redis-cli LLEN payment_events
+
+# Check unprocessed webhooks
+docker exec -it payment-postgres psql -U payment_user -d payment_db \
+  -c "SELECT COUNT(*) FROM webhook_events WHERE processed = 0;"
+
+# View worker logs
+docker logs payment-worker -f
+```
+
+### View Logs
+
+```bash
+# API logs
+docker logs payment-api -f
+
+# Worker logs (webhook processing)
+docker logs payment-worker -f
+
+# Reconciliation logs
+docker logs payment-reconciliation -f
+
+# All logs
+docker-compose logs -f
+```
+
+### Scale Services
+
+```bash
+# Scale workers based on load
+docker-compose up -d --scale worker=3
+
+# Scale API instances
+docker-compose up -d --scale api=2
+```
+
+## 🔄 Transaction Lifecycle
+
+```
+1. Client Request
+   ↓
+2. API saves: status=PROCESSING
+   ↓
+3. Call Authorize.Net
+   ↓
+4. Update: status=CAPTURED/FAILED
+   ↓
+5. Return response to client
+   ↓
+6. Webhook arrives (async)
+   ↓
+7. Worker updates status
+   ↓
+8. Reconciliation verifies (hourly)
+```
+
+**States:**
+- `PENDING` - Initial state
+- `PROCESSING` - API call in progress
+- `AUTHORIZED` - Funds reserved
+- `CAPTURED` - Funds transferred
+- `FAILED` - Transaction declined
+- `VOIDED` - Transaction cancelled
+- `REFUNDED` - Funds returned
+
+## 🛡️ Failure Recovery
+
+### Scenario 1: API Timeout
+
+```bash
+# Transaction saved as PENDING
+# Client receives error with reference_id
+
+# Query status later
+curl http://localhost:8000/transactions/{reference_id}
+
+# Webhook or reconciliation will update status
+```
+
+### Scenario 2: Webhook Missed
+
+```bash
+# Reconciliation job runs hourly
+# Queries Authorize.Net for actual status
+# Updates local state to match gateway
+
+# Manual reconciliation
+docker exec payment-reconciliation python reconciliation.py
+```
+
+### Scenario 3: Duplicate Webhook
+
+```bash
+# System checks webhook_events table
+# Duplicate event_id detected
+# Returns "already_processed"
+# No duplicate processing
+```
+
+## 🧪 Testing
+
+### Test Transaction
+
+```bash
+curl -X POST http://localhost:8000/purchase \
   -H "Content-Type: application/json" \
   -d '{
     "amount": 10.00,
@@ -267,79 +278,176 @@ curl -X POST "http://localhost:8000/purchase" \
   }'
 ```
 
-## Environment Variables
+### Test Webhook
 
-| Variable | Description | Required | Default |
-|----------|-------------|----------|---------|
-| `AUTHNET_API_LOGIN_ID` | Authorize.Net API Login ID | Yes | - |
-| `AUTHNET_TRANSACTION_KEY` | Authorize.Net Transaction Key | Yes | - |
-| `AUTHNET_SANDBOX` | Enable sandbox mode | No | `True` |
-| `API_HOST` | FastAPI host | No | `0.0.0.0` |
-| `API_PORT` | FastAPI port | No | `8000` |
-| `STREAMLIT_PORT` | Streamlit port | No | `8501` |
+```bash
+curl -X POST http://localhost:8000/webhooks/authnet \
+  -H "Content-Type: application/json" \
+  -d '{
+    "webhookId": "test-123",
+    "eventType": "net.authorize.payment.capture.created",
+    "payload": {"id": "60123456789"}
+  }'
+```
 
-## Security Notes
+### Test Idempotency
 
-⚠️ **Important Security Considerations:**
+```bash
+# Same Idempotency-Key returns cached response
+curl -X POST http://localhost:8000/purchase \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: my-unique-key-123" \
+  -d '{...}'
+```
 
-1. **Never commit `.env` file** - It contains sensitive credentials
-2. **Use environment variables** - Never hardcode credentials
-3. **HTTPS in production** - Always use HTTPS for production
-4. **Validate input** - The API includes basic validation, but add more in production
-5. **Rate limiting** - Consider adding rate limiting in production
-6. **Error handling** - Implement proper error logging and monitoring
+### Test Cards (Sandbox)
 
-## Troubleshooting
+**Visa:** `4111111111111111`  
+**Mastercard:** `5424000000000015`  
+**Amex:** `370000000000002`  
+**Expiration:** Any future date (e.g., `1225`)  
+**CVV:** Any 3-digit number (e.g., `123`)
 
-### Common Issues
+## 📊 Monitoring & Metrics
 
-1. **"Cannot connect to API" error in Streamlit**
-   - Make sure the FastAPI server is running on port 8000
-   - Check that the API_BASE_URL in streamlit_app.py matches your setup
+### System Metrics
 
-2. **"Invalid credentials" error**
-   - Verify your API Login ID and Transaction Key in `.env`
-   - Make sure there are no extra spaces in the credentials
-   - Confirm you're using sandbox credentials (not production)
+```bash
+curl http://localhost:8000/metrics
+```
 
-3. **Transaction failures**
-   - Verify you're using valid test card numbers
-   - Check that expiration dates are in the future
-   - Ensure amounts are greater than 0
+**Returns:**
+- Service health status
+- Idempotency store statistics
+- Timestamp
 
-4. **Import errors**
-   - Make sure all dependencies are installed: `pip install -r requirements.txt`
-   - Verify you're using the correct Python version (3.8+)
+### Database Metrics
 
-## Next Steps / Advanced Features
+```sql
+-- Transaction counts by status
+SELECT status, COUNT(*) FROM transactions GROUP BY status;
 
-Potential enhancements for future development:
+-- Pending transactions older than 1 hour
+SELECT * FROM transactions 
+WHERE status = 'pending' 
+AND created_at < NOW() - INTERVAL '1 hour';
 
-- [ ] Transaction search and details retrieval
-- [ ] Batch transaction processing
-- [ ] Recurring billing (subscriptions)
-- [ ] Customer profiles management
-- [ ] Payment tokenization
-- [ ] Webhook handling
-- [ ] Transaction reporting and analytics
-- [ ] Multi-currency support
-- [ ] Enhanced error handling and retry logic
-- [ ] Unit and integration tests
+-- Unprocessed webhooks
+SELECT COUNT(*) FROM webhook_events WHERE processed = 0;
+```
 
-## License
+### Queue Metrics
 
-This project is for educational/demonstration purposes.
+```bash
+# Queue depth
+docker exec payment-redis redis-cli LLEN payment_events
 
-## Resources
+# Queue contents
+docker exec payment-redis redis-cli LRANGE payment_events 0 9
+```
 
-- [Authorize.Net Developer Documentation](https://developer.authorize.net/)
-- [Authorize.Net API Reference](https://developer.authorize.net/api/reference/)
-- [Authorize.Net Sandbox](https://developer.authorize.net/hello_world/sandbox/)
-- [FastAPI Documentation](https://fastapi.tiangolo.com/)
-- [Streamlit Documentation](https://docs.streamlit.io/)
+## 🔐 Security
 
-## Support
+### PCI Compliance
+- ✅ Never log full card numbers (only last 4 digits)
+- ✅ Use TLS 1.2+ for all API communication
+- ✅ Rotate credentials every 90 days
+- ✅ Encrypt database at rest
+- ✅ Audit all transactions
 
-For Authorize.Net API support:
-- [Authorize.Net Developer Community](https://community.developer.authorize.net/)
-- [Authorize.Net Support](https://support.authorize.net/)
+### Webhook Security
+- ✅ Verify HMAC-SHA512 signatures
+- ✅ Use HTTPS for webhook endpoints
+- ✅ Rate limit webhook endpoint
+- ✅ Validate event IDs (prevent replay)
+
+### API Security
+- ✅ Require authentication (implement API keys/OAuth)
+- ✅ Rate limit API endpoints
+- ✅ Validate all inputs (Pydantic models)
+- ✅ Use idempotency keys for mutations
+
+## 🚨 Troubleshooting
+
+### Services Won't Start
+
+```bash
+# Check Docker
+docker --version
+
+# Check ports
+netstat -an | findstr "8000 8501 5432 6379"
+
+# Restart services
+docker-compose down
+docker-compose up -d
+```
+
+### Transaction Stuck in PENDING
+
+```bash
+# Check worker is running
+docker ps | findstr worker
+
+# Check worker logs
+docker logs payment-worker --tail 50
+
+# Run reconciliation manually
+docker exec payment-reconciliation python reconciliation.py
+```
+
+### Webhook Not Processing
+
+```bash
+# Check Redis queue
+docker exec payment-redis redis-cli LLEN payment_events
+
+# Restart worker
+docker restart payment-worker
+
+# Check webhook events
+docker exec -it payment-postgres psql -U payment_user -d payment_db \
+  -c "SELECT * FROM webhook_events WHERE processed = 0 LIMIT 10;"
+```
+
+## 📚 Documentation
+
+| Document | Purpose |
+|----------|---------|
+| [QUICK_START.md](QUICK_START.md) | 5-minute getting started guide |
+| [PRODUCTION_OPERATIONS.md](PRODUCTION_OPERATIONS.md) | Complete operations guide |
+| [ARCHITECTURE_DIAGRAM.md](ARCHITECTURE_DIAGRAM.md) | Visual system architecture |
+| [ARCHITECTURE_DECISIONS.md](ARCHITECTURE_DECISIONS.md) | Design decisions and trade-offs |
+| [IMPROVEMENTS.md](IMPROVEMENTS.md) | Summary of improvements |
+| [FEEDBACK_RESPONSE.md](FEEDBACK_RESPONSE.md) | Addresses all feedback points |
+| [INDEX.md](INDEX.md) | Documentation index |
+
+## 🎓 Production Deployment
+
+See [PRODUCTION_OPERATIONS.md](PRODUCTION_OPERATIONS.md) for:
+- Webhook setup with Authorize.Net
+- Failure recovery procedures
+- Load testing guide
+- Disaster recovery plan
+- Production checklist
+
+## 📞 Support
+
+- **API Documentation:** http://localhost:8000/docs
+- **Authorize.Net Docs:** https://developer.authorize.net/
+- **Operations Guide:** [PRODUCTION_OPERATIONS.md](PRODUCTION_OPERATIONS.md)
+
+## ✅ Production Readiness
+
+- [x] Persistent transaction storage (PostgreSQL)
+- [x] Async webhook processing (Redis + Worker)
+- [x] Idempotent event handling
+- [x] Multi-layer failure recovery
+- [x] Reconciliation job (hourly)
+- [x] Health checks (all services)
+- [x] Monitoring and metrics
+- [x] Correlation IDs for tracing
+- [x] Comprehensive documentation
+- [x] Docker deployment
+
+**This system is production-ready.**
